@@ -1,0 +1,136 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.get_version.outputs.version }}
+      tag_exists: ${{ steps.check_tag.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract version from pyproject.toml
+        id: get_version
+        run: |
+          VERSION=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check if tag already exists
+        id: check_tag
+        run: |
+          if git rev-parse "v${{ steps.get_version.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.tag_exists == 'false'
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install . pyinstaller
+
+      - name: Build with PyInstaller (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller \
+            --windowed \
+            --name PersonGenerator \
+            --strip \
+            --noconfirm \
+            --exclude-module tkinter \
+            --exclude-module unittest \
+            --exclude-module test \
+            --exclude-module pyglet \
+            main.py
+
+      - name: Build with PyInstaller (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller `
+            --onefile `
+            --windowed `
+            --name PersonGenerator `
+            --noconfirm `
+            --exclude-module tkinter `
+            --exclude-module unittest `
+            --exclude-module test `
+            --exclude-module pyglet `
+            main.py
+
+      - name: Create DMG (macOS)
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          brew install create-dmg
+          create-dmg \
+            --volname "Person Generator" \
+            --window-size 600 400 \
+            --app-drop-link 400 150 \
+            --icon-size 100 \
+            --icon "PersonGenerator.app" 200 150 \
+            "PersonGenerator-${VERSION}-macos-arm64.dmg" \
+            "dist/PersonGenerator.app"
+
+      - name: Rename executable (Windows)
+        if: runner.os == 'Windows'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mv dist/PersonGenerator.exe "PersonGenerator-${env:VERSION}-windows.exe"
+
+      - name: Upload artifact (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: "PersonGenerator-*.dmg"
+
+      - name: Upload artifact (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: "PersonGenerator-*.exe"
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          name: Person Generator v${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          files: artifacts/*

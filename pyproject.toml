@@ -1,0 +1,20 @@
+[project]
+name = "person-generator"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fast-simplification>=0.1.13",
+    "networkx>=3.6.1",
+    "numpy>=2.4.3",
+    "pillow>=12.1.1",
+    "pyglet<2",
+    "pyqt6>=6.10.2",
+    "rtree>=1.4.1",
+    "scipy>=1.17.1",
+    "trimesh>=4.11.5",
+]
+
+[dependency-groups]
+build = ["pyinstaller>=6.13"]
